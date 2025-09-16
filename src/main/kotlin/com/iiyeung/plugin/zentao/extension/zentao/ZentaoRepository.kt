@@ -54,8 +54,13 @@ class ZentaoRepository : NewBaseRepositoryImpl {
 
     @Throws(Exception::class)
     override fun getIssues(query: String?, offset: Int, limit: Int, withClosed: Boolean): Array<out ZentaoTask> {
-        val bugs = fetchBugs((offset / limit) + 1, limit, !withClosed)
-        return ContainerUtil.map2Array(bugs, ZentaoTask::class.java) { issue -> ZentaoTask(this, issue) }
+        val pageNumber = (offset / limit) + 1
+        val bugs = fetchBugs(pageNumber, limit, !withClosed)
+        val execTasks = fetchExecuteTasks(pageNumber, limit, !withClosed)
+        val tasks = ArrayList<ZentaoTask>(bugs.size + execTasks.size)
+        tasks.addAll(ContainerUtil.map(bugs) { issue -> ZentaoTask(this, issue) })
+        execTasks.forEach { t -> tasks.add(ZentaoTask(this, t)) }
+        return tasks.toTypedArray()
     }
 
     @Throws(Exception::class)
@@ -70,6 +75,21 @@ class ZentaoRepository : NewBaseRepositoryImpl {
             }
         }
         return bugs
+    }
+
+    private fun fetchExecuteTasks(pageNumber: Int, pageSize: Int, openedOnly: Boolean): List<ZentaoExecuteTask> {
+        val result = mutableListOf<ZentaoExecuteTask>()
+        // Discover projects
+        val projects = getProjects()
+        projects.forEach { project ->
+            val executions = getExecutionsByProject(project.id)
+            executions.forEach { execution ->
+                val tasks = getTasksByExecution(execution.id)
+                result.addAll(tasks)
+            }
+        }
+        // Filter by assignee to current user if available
+        return result.filter { it.assignedTo?.account == myUsername }
     }
 
 
@@ -89,6 +109,50 @@ class ZentaoRepository : NewBaseRepositoryImpl {
         } else {
             page.bugs.filter { i -> i.assignedTo?.account == myUsername }.toList()
         }
+    }
+
+    private fun getProjects(): List<ZentaoProject> {
+        val urlBuild = URIBuilder(getRestApiUrl("projects")).addParameter("limit", "1000").build()
+        val handler = ZentaoResponseUtil.GsonSingleObjectDeserializer(Gson(), ZentaoProjectPage::class.java)
+        var page: ZentaoProjectPage?
+        try {
+            page = httpClient.execute(HttpGet(urlBuild), handler)
+        } catch (e: Exception) {
+            thisLogger().info("fetch projects error. Response: $e")
+            fetchToken()
+            page = httpClient.execute(HttpGet(urlBuild), handler)
+        }
+        return if (page == null) emptyList() else page.projects
+    }
+
+    private fun getExecutionsByProject(projectId: Int): List<ZentaoExecution> {
+        val url = getRestApiUrl("projects", projectId, "executions")
+        val urlBuild = URIBuilder(url).addParameter("limit", "1000").build()
+        val handler = ZentaoResponseUtil.GsonSingleObjectDeserializer(Gson(), ZentaoExecutionPage::class.java)
+        var page: ZentaoExecutionPage?
+        try {
+            page = httpClient.execute(HttpGet(urlBuild), handler)
+        } catch (e: Exception) {
+            thisLogger().info("fetch executions error. Response: $e")
+            fetchToken()
+            page = httpClient.execute(HttpGet(urlBuild), handler)
+        }
+        return if (page == null) emptyList() else page.executions
+    }
+
+    private fun getTasksByExecution(executionId: Int): List<ZentaoExecuteTask> {
+        val url = getRestApiUrl("executions", executionId, "tasks")
+        val urlBuild = URIBuilder(url).addParameter("limit", "1000").build()
+        val handler = ZentaoResponseUtil.GsonSingleObjectDeserializer(Gson(), ZentaoExecuteTaskPage::class.java)
+        var page: ZentaoExecuteTaskPage?
+        try {
+            page = httpClient.execute(HttpGet(urlBuild), handler)
+        } catch (e: Exception) {
+            thisLogger().info("fetch execution tasks error. Response: $e")
+            fetchToken()
+            page = httpClient.execute(HttpGet(urlBuild), handler)
+        }
+        return if (page == null) emptyList() else page.tasks
     }
 
     @NotNull
