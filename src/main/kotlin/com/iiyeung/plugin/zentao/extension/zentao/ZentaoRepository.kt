@@ -19,6 +19,9 @@ import org.apache.http.entity.ContentType
 import org.apache.http.entity.StringEntity
 import org.jetbrains.annotations.NotNull
 import org.jetbrains.annotations.Nullable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * @author iiYeung
@@ -30,6 +33,7 @@ class ZentaoRepository : NewBaseRepositoryImpl {
     private var token: String? = null
     private var myCurrentProduct: ZentaoProduct? = null
     private var myProducts: List<ZentaoProduct>? = null
+    private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors().coerceAtLeast(4))
 
     constructor() : super()
 
@@ -55,8 +59,17 @@ class ZentaoRepository : NewBaseRepositoryImpl {
     @Throws(Exception::class)
     override fun getIssues(query: String?, offset: Int, limit: Int, withClosed: Boolean): Array<out ZentaoTask> {
         val pageNumber = (offset / limit) + 1
-        val bugs = fetchBugs(pageNumber, limit, !withClosed)
-        val execTasks = fetchExecuteTasks(pageNumber, limit, !withClosed)
+        // Run bug and execute-task retrieval in parallel
+        val bugsFuture = CompletableFuture.supplyAsync({ fetchBugs(pageNumber, limit, !withClosed) }, ioExecutor)
+        val execFuture = CompletableFuture.supplyAsync({ fetchExecuteTasks(pageNumber, limit, !withClosed) }, ioExecutor)
+        val bugs = try { bugsFuture.get() } catch (e: Exception) {
+            thisLogger().warn("fetchBugs parallel execution failed", e)
+            fetchBugs(pageNumber, limit, !withClosed)
+        }
+        val execTasks = try { execFuture.get() } catch (e: Exception) {
+            thisLogger().warn("fetchExecuteTasks parallel execution failed", e)
+            fetchExecuteTasks(pageNumber, limit, !withClosed)
+        }
         val tasks = ArrayList<ZentaoTask>(bugs.size + execTasks.size)
         tasks.addAll(ContainerUtil.map(bugs) { issue -> ZentaoTask(this, issue) })
         execTasks.forEach { t -> tasks.add(ZentaoTask(this, t)) }
@@ -65,31 +78,61 @@ class ZentaoRepository : NewBaseRepositoryImpl {
 
     @Throws(Exception::class)
     private fun fetchBugs(pageNumber: Int, pageSize: Int, openedOnly: Boolean): List<ZentaoBug> {
-        val bugs = mutableListOf<ZentaoBug>()
         ensureProjectsDiscovered()
         if (myCurrentProduct != null) {
-            bugs.addAll(getBugs(getRestApiUrl("products", myCurrentProduct?.id, "bugs")))
-        } else {
-            myProducts?.forEach { product ->
-                bugs.addAll(getBugs(getRestApiUrl("products", product.id, "bugs")))
-            }
+            return getBugs(getRestApiUrl("products", myCurrentProduct?.id, "bugs"))
         }
-        return bugs
+        val products = myProducts.orEmpty()
+        if (products.isEmpty()) return emptyList()
+        val futures = products.map { product ->
+            CompletableFuture.supplyAsync({
+                try {
+                    getBugs(getRestApiUrl("products", product.id, "bugs"))
+                } catch (e: Exception) {
+                    thisLogger().warn("getBugs failed for product ${product.id}", e)
+                    emptyList()
+                }
+            }, ioExecutor)
+        }
+        val all = mutableListOf<ZentaoBug>()
+        futures.forEach { f ->
+            try { all.addAll(f.get()) } catch (e: Exception) { thisLogger().warn("product bugs future failed", e) }
+        }
+        return all
     }
 
     private fun fetchExecuteTasks(pageNumber: Int, pageSize: Int, openedOnly: Boolean): List<ZentaoExecuteTask> {
-        val result = mutableListOf<ZentaoExecuteTask>()
-        // Discover projects
+        // Discover projects in parallel and traverse to executions and tasks in parallel
         val projects = getProjects()
-        projects.forEach { project ->
-            val executions = getExecutionsByProject(project.id)
-            executions.forEach { execution ->
-                val tasks = getTasksByExecution(execution.id)
-                result.addAll(tasks)
-            }
+        if (projects.isEmpty()) return emptyList()
+        val projectFutures = projects.map { project ->
+            CompletableFuture.supplyAsync({
+                val executions = try { getExecutionsByProject(project.id) } catch (e: Exception) {
+                    thisLogger().warn("getExecutionsByProject failed for project ${project.id}", e)
+                    emptyList()
+                }
+                if (executions.isEmpty()) return@supplyAsync emptyList<ZentaoExecuteTask>()
+                val execTaskFutures = executions.map { execution ->
+                    CompletableFuture.supplyAsync({
+                        try { getTasksByExecution(execution.id) } catch (e: Exception) {
+                            thisLogger().warn("getTasksByExecution failed for execution ${execution.id}", e)
+                            emptyList()
+                        }
+                    }, ioExecutor)
+                }
+                val tasks = mutableListOf<ZentaoExecuteTask>()
+                execTaskFutures.forEach { f ->
+                    try { tasks.addAll(f.get()) } catch (e: Exception) { thisLogger().warn("execution tasks future failed", e) }
+                }
+                tasks
+            }, ioExecutor)
+        }
+        val allTasks = mutableListOf<ZentaoExecuteTask>()
+        projectFutures.forEach { f ->
+            try { allTasks.addAll(f.get()) } catch (e: Exception) { thisLogger().warn("project traversal future failed", e) }
         }
         // Filter by assignee to current user if available
-        return result.filter { it.assignedTo?.account == myUsername }
+        return allTasks.filter { it.assignedTo?.account == myUsername }
     }
 
 

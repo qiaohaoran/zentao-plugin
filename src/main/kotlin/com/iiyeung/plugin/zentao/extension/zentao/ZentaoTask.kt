@@ -8,6 +8,7 @@ import com.intellij.tasks.Comment
 import com.intellij.tasks.Task
 import com.intellij.tasks.TaskRepository
 import com.intellij.tasks.TaskType
+import java.time.Instant
 import java.util.*
 import javax.swing.Icon
 
@@ -50,7 +51,11 @@ class ZentaoTask() : Task() {
     }
 
     override fun getDescription(): String {
-        // Use more detailed fields if needed; for now mirror summary
+        // BUG -> steps; ExecuteTask -> desc; fallback to summary when null/blank
+        val bugDesc = myZentaoBug?.steps
+        if (!bugDesc.isNullOrBlank()) return bugDesc
+        val taskDesc = myZentaoExecuteTask?.desc
+        if (!taskDesc.isNullOrBlank()) return taskDesc
         return summary
     }
 
@@ -67,16 +72,25 @@ class ZentaoTask() : Task() {
     }
 
     override fun getUpdated(): Date? {
-        return null
+        // Bug: resolvedDate if present else lastEditedDate; Task: assignedDate
+        val dateStr = when {
+            myZentaoBug != null -> myZentaoBug?.resolvedDate ?: myZentaoBug?.lastEditedDate
+            myZentaoExecuteTask != null -> myZentaoExecuteTask?.assignedDate
+            else -> null
+        }
+        return parseIsoDate(dateStr)
     }
 
     override fun getCreated(): Date? {
-        return null
+        // Both Bug and ExecuteTask: assignedDate
+        val dateStr = myZentaoBug?.assignedDate ?: myZentaoExecuteTask?.assignedDate
+        return parseIsoDate(dateStr)
     }
 
     override fun isClosed(): Boolean {
-        // Simplified: could be improved using status fields
-        return false
+        // closedDate not null means closed
+        val closed = myZentaoBug?.closedDate ?: myZentaoExecuteTask?.closedDate
+        return closed != null
     }
 
     override fun isIssue(): Boolean {
@@ -84,7 +98,13 @@ class ZentaoTask() : Task() {
     }
 
     override fun getIssueUrl(): String? {
-        return null
+        val base = myZentaoRepository.getUrl() ?: return null
+        val normalized = if (base.endsWith("/")) base.dropLast(1) else base
+        return if (myZentaoBug != null) {
+            "$normalized/index.php?m=bug&f=view&bugID=${myZentaoBug!!.id}"
+        } else if (myZentaoExecuteTask != null) {
+            "$normalized/index.php?m=task&f=view&taskID=${myZentaoExecuteTask!!.id}"
+        } else null
     }
 
     override fun getProject(): String {
@@ -96,5 +116,14 @@ class ZentaoTask() : Task() {
 
     override fun getRepository(): TaskRepository {
         return myZentaoRepository
+    }
+
+    private fun parseIsoDate(dateStr: String?): Date? {
+        if (dateStr.isNullOrBlank()) return null
+        return try {
+            Date.from(Instant.parse(dateStr))
+        } catch (_: Exception) {
+            null
+        }
     }
 }
