@@ -2,6 +2,7 @@ package com.iiyeung.plugin.zentao.extension.zentao.model
 
 import kotlinx.serialization.Serializable
 
+
 /**
  * @author iiYeung
  * @version v1.0
@@ -13,4 +14,5 @@ data class ZentaoUserInfo(
     val account: String,
     val avatar: String,
     val realname: String
+    
 )

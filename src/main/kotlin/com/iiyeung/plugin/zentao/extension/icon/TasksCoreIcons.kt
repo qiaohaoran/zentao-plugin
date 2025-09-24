@@ -11,4 +11,6 @@ import javax.swing.Icon
 object TasksCoreIcons {
     /** 16x16 */
     val zentao: Icon = IconLoader.getIcon("icons/zentao.svg", TasksCoreIcons::class.java.classLoader)
+    val bugZentao: Icon = IconLoader.getIcon("icons/zentao-bug.svg", TasksCoreIcons::class.java.classLoader)
+    val taskZentao: Icon = IconLoader.getIcon("icons/zentao.svg", TasksCoreIcons::class.java.classLoader)
 }

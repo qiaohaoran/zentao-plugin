@@ -2,6 +2,7 @@ package com.iiyeung.plugin.zentao.extension.zentao
 
 import com.iiyeung.plugin.zentao.extension.icon.TasksCoreIcons
 import com.iiyeung.plugin.zentao.extension.zentao.model.ZentaoBug
+import com.iiyeung.plugin.zentao.extension.zentao.model.ZentaoExecuteTask
 import com.iiyeung.plugin.zentao.extension.zentao.model.ZentaoProduct
 import com.intellij.tasks.Comment
 import com.intellij.tasks.Task
@@ -16,9 +17,10 @@ import javax.swing.Icon
  * @date 2024-01-18 22:21:39
  */
 class ZentaoTask() : Task() {
-    private lateinit var myZentaoBug: ZentaoBug
+    private var myZentaoBug: ZentaoBug? = null
+    private var myZentaoExecuteTask: ZentaoExecuteTask? = null
     private lateinit var myZentaoRepository: ZentaoRepository
-    private lateinit var myZentaoProduct: ZentaoProduct
+    private var myZentaoProduct: ZentaoProduct? = null
 
     constructor(zentaoRepository: ZentaoRepository, zentaoBug: ZentaoBug) : this() {
         myZentaoBug = zentaoBug
@@ -30,20 +32,26 @@ class ZentaoTask() : Task() {
         }
     }
 
+    constructor(zentaoRepository: ZentaoRepository, executeTask: ZentaoExecuteTask) : this() {
+        myZentaoExecuteTask = executeTask
+        myZentaoRepository = zentaoRepository
+    }
+
     override fun getId(): String {
-        return myZentaoBug.id.toString()
+        return myZentaoBug?.id?.toString() ?: myZentaoExecuteTask?.id?.toString() ?: ""
     }
 
     override fun getPresentableId(): String {
-        return myZentaoBug.id.toString()
+        return id
     }
 
     override fun getSummary(): String {
-        return myZentaoBug.title
+        return myZentaoBug?.title ?: myZentaoExecuteTask?.name ?: ""
     }
 
     override fun getDescription(): String {
-        return myZentaoBug.title
+        // Use more detailed fields if needed; for now mirror summary
+        return summary
     }
 
     override fun getComments(): Array<Comment> {
@@ -51,11 +59,11 @@ class ZentaoTask() : Task() {
     }
 
     override fun getIcon(): Icon {
-        return TasksCoreIcons.zentao
+        return if (myZentaoBug != null) TasksCoreIcons.bugZentao else TasksCoreIcons.taskZentao
     }
 
     override fun getType(): TaskType {
-        return TaskType.BUG
+        return if (myZentaoBug != null) TaskType.BUG else TaskType.FEATURE
     }
 
     override fun getUpdated(): Date? {
@@ -67,6 +75,7 @@ class ZentaoTask() : Task() {
     }
 
     override fun isClosed(): Boolean {
+        // Simplified: could be improved using status fields
         return false
     }
 
@@ -79,7 +88,10 @@ class ZentaoTask() : Task() {
     }
 
     override fun getProject(): String {
-        return myZentaoProduct.name
+        // Prefer product name for bug; for execute task, fallback to its product string if present
+        return myZentaoProduct?.name
+            ?: myZentaoExecuteTask?.product
+            ?: ""
     }
 
     override fun getRepository(): TaskRepository {
